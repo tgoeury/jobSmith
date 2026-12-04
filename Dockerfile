@@ -8,6 +8,13 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 
+# libatomic1 : requis par le Node.js embarqué dans Playwright (>= 1.65), absent de
+# l'image slim. Sans lui, `playwright install` échoue (exit 127) et, à l'exécution,
+# le pilote Playwright ne démarre pas.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libatomic1 \
+    && rm -rf /var/lib/apt/lists/*
+
 # Dépendances d'abord (meilleure mise en cache des couches).
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt gunicorn
