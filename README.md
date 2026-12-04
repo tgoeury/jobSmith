@@ -98,7 +98,10 @@ docker run -p 8050:8050 -v "$(pwd)/data":/data assistant-emploi
 
 La base vide est créée au premier démarrage ; le volume `/data` assure la persistance
 (base SQLite, CV, copies d'annonces, exports). Un workflow GitHub Actions publie
-également l'image sur le GitHub Container Registry (`ghcr.io/<utilisateur>/<dépôt>`).
+également l'image sur le GitHub Container Registry (`ghcr.io/<utilisateur>/<dépôt>`),
+pour `amd64` et `arm64` (Raspberry Pi, OS 64 bits). L'image `arm64` n'embarque pas
+Chromium : les annonces y sont copiées par simple téléchargement HTTP, sans le repli
+navigateur headless.
 
 ## Tests
 

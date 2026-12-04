@@ -13,7 +13,15 @@ COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt gunicorn
 
 # Chromium headless pour les annonces rendues en JavaScript (+ dépendances système).
-RUN playwright install --with-deps chromium
+# Pas sur arm64 (Raspberry Pi) : trop lourd pour 1 Go de RAM. Sans navigateur, le
+# scraper s'en tient au téléchargement HTTP (le rendu navigateur échoue proprement).
+# TARGETARCH est fourni par BuildKit ; vide avec l'ancien builder → Chromium installé.
+ARG TARGETARCH
+RUN if [ "$TARGETARCH" = "arm64" ]; then \
+        echo "arm64 : Chromium non installé"; \
+    else \
+        playwright install --with-deps chromium; \
+    fi
 
 # Code de l'application.
 COPY assistant_emploi ./assistant_emploi
