@@ -468,7 +468,7 @@ def recent_applications() -> list[dict]:
     return repo.list_recent_applications(CONFIG.get("home_recent_count", 10))
 
 
-def _status_filter_options() -> list[dict]:
+def status_filter_options() -> list[dict]:
     options = [{"label": "Tous les statuts", "value": ""}]
     options += [{"label": s["label"], "value": s["label"]}
                 for s in repo.list_status_types()]
@@ -498,7 +498,7 @@ def build_filter_bar() -> dbc.Card:
                         dbc.Col(
                             [dbc.Label("Statut"),
                              dbc.Select(id="filter-status",
-                                        options=_status_filter_options(), value="")],
+                                        options=status_filter_options(), value="")],
                             md=2,
                         ),
                         dbc.Col(

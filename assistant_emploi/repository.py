@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
 from .database import SessionLocal
@@ -152,14 +152,21 @@ def _cv_to_dict(cv: CV) -> dict:
 # ---------------------------------------------------------------------------
 
 def list_status_types() -> list[dict]:
+    """Types de statut, avec le nombre d'étapes d'historique qui les utilisent."""
     with SessionLocal() as session:
+        usage = dict(
+            session.query(StatusEvent.status_id, func.count(StatusEvent.id))
+            .group_by(StatusEvent.status_id)
+            .all()
+        )
         rows = (
             session.query(StatusType)
             .order_by(StatusType.sort_order, StatusType.label)
             .all()
         )
         return [
-            {"id": s.id, "label": s.label, "is_system": s.is_system}
+            {"id": s.id, "label": s.label, "is_system": s.is_system,
+             "usage": usage.get(s.id, 0)}
             for s in rows
         ]
 
@@ -182,6 +189,71 @@ def add_status_type(label: str) -> dict | None:
         status = get_or_create_status(session, label)
         session.commit()
         return {"id": status.id, "label": status.label, "is_system": status.is_system}
+
+
+class StatusTypeError(ValueError):
+    """Opération refusée sur un type de statut (message affichable tel quel)."""
+
+
+def rename_status_type(status_id: int, new_label: str) -> str:
+    """Renomme un type de statut ; renvoie `"renamed"`, `"merged"` ou `"unchanged"`.
+
+    Si `new_label` désigne déjà un autre type, les deux sont fusionnés : toutes les
+    étapes passent sur le type existant et l'ancien est supprimé (cas typique :
+    correction d'une faute de frappe alors que le bon statut a déjà été créé).
+    Les statuts système (utilisés par l'application) ne sont pas modifiables.
+    """
+    new_label = (new_label or "").strip()
+    if not new_label:
+        raise StatusTypeError("Le nouveau nom du statut est vide.")
+    with SessionLocal() as session:
+        status = session.get(StatusType, status_id)
+        if status is None:
+            raise StatusTypeError("Ce statut n'existe plus.")
+        if status.is_system:
+            raise StatusTypeError(
+                f"« {status.label} » est un statut système : il ne peut pas être modifié."
+            )
+        if new_label == status.label:
+            return "unchanged"
+        target = (
+            session.query(StatusType).filter(StatusType.label == new_label).first()
+        )
+        if target is None:
+            status.label = new_label
+            session.commit()
+            return "renamed"
+        session.query(StatusEvent).filter(StatusEvent.status_id == status.id).update(
+            {StatusEvent.status_id: target.id}, synchronize_session=False
+        )
+        session.delete(status)
+        session.commit()
+        return "merged"
+
+
+def delete_status_type(status_id: int) -> None:
+    """Supprime un type de statut inutilisé (lève StatusTypeError sinon)."""
+    with SessionLocal() as session:
+        status = session.get(StatusType, status_id)
+        if status is None:
+            return
+        if status.is_system:
+            raise StatusTypeError(
+                f"« {status.label} » est un statut système : il ne peut pas être supprimé."
+            )
+        used = (
+            session.query(StatusEvent)
+            .filter(StatusEvent.status_id == status.id)
+            .count()
+        )
+        if used:
+            raise StatusTypeError(
+                f"« {status.label} » est utilisé par {used} étape(s) d'historique : "
+                "renommez-le vers un autre statut pour les fusionner, ou modifiez "
+                "ces étapes d'abord."
+            )
+        session.delete(status)
+        session.commit()
 
 
 # ---------------------------------------------------------------------------
@@ -258,6 +330,22 @@ def update_application(
             app.annonce_path = None
             app.annonce_note = None
         session.commit()
+
+
+def delete_application(app_id: int) -> dict | None:
+    """Supprime une candidature avec son historique et ses commentaires.
+
+    Renvoie la candidature supprimée (pour nettoyer la copie locale de l'annonce),
+    ou None si elle n'existait pas.
+    """
+    with SessionLocal() as session:
+        app = _load_full(session, app_id)
+        if app is None:
+            return None
+        deleted = _application_to_dict(app)
+        session.delete(app)
+        session.commit()
+        return deleted
 
 
 def set_annonce_result(app_id: int, status: str, path: str | None,

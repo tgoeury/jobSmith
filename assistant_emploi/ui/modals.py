@@ -5,6 +5,7 @@ import dash_bootstrap_components as dbc
 from dash import dcc, html
 
 from ..models import APPLICATION_KINDS, DEFAULT_KIND
+from ..parsers import supported_sites
 
 
 def application_modal() -> dbc.Modal:
@@ -57,15 +58,27 @@ def application_modal() -> dbc.Modal:
                               placeholder="Nom, cabinet, téléphone, e-mail…",
                               class_name="mb-3"),
                     dbc.Label("URL de l'annonce ou moyen de candidater"),
-                    dbc.Textarea(
-                        id="app-input-url",
-                        placeholder="https://…  ou  « Candidatures FT »",
-                        style={"height": "60px"},
+                    dbc.InputGroup(
+                        [
+                            dbc.Textarea(
+                                id="app-input-url",
+                                placeholder="https://…  ou  « Candidatures FT »",
+                                style={"height": "60px"},
+                            ),
+                            dbc.Button(
+                                "Importer", id="app-import-btn",
+                                className="btn-outline-accent",
+                                title="Remplir l'intitulé et l'entreprise à partir "
+                                      f"de l'annonce ({supported_sites()})",
+                            ),
+                        ],
                         class_name="mb-2",
                     ),
                     html.Div(
                         "Si une URL http(s) est fournie, une copie locale de l'annonce "
-                        "sera téléchargée après l'enregistrement.",
+                        "sera téléchargée après l'enregistrement. « Importer » remplit "
+                        f"l'intitulé et l'entreprise (sites pris en charge : "
+                        f"{supported_sites()}).",
                         className="muted",
                         style={"fontSize": "0.8rem"},
                     ),
@@ -92,6 +105,10 @@ def application_modal() -> dbc.Modal:
             ),
             dbc.ModalFooter(
                 [
+                    # Visible uniquement en édition d'une entrée existante.
+                    dbc.Button("Supprimer", id="app-modal-delete", className="btn-ghost",
+                               style={"display": "none"}),
+                    dcc.ConfirmDialog(id="app-delete-confirm"),
                     dbc.Button("Annuler", id="app-modal-cancel", className="btn-ghost"),
                     dbc.Button("Enregistrer", id="app-modal-save", className="btn-accent"),
                 ]
@@ -176,6 +193,46 @@ def status_modal() -> dbc.Modal:
                                        className="btn-outline-accent"),
                         ],
                         class_name="mb-2",
+                    ),
+                    html.Details(
+                        className="mb-2",
+                        children=[
+                            html.Summary(
+                                "Renommer ou supprimer un type de statut",
+                                className="muted",
+                                style={"cursor": "pointer", "fontSize": "0.85rem"},
+                            ),
+                            html.Div(
+                                className="mt-2",
+                                children=[
+                                    dbc.Select(id="manage-status-select",
+                                               placeholder="Choisir un statut…",
+                                               class_name="mb-2"),
+                                    dbc.InputGroup(
+                                        [
+                                            dbc.Input(id="manage-status-input",
+                                                      type="text",
+                                                      placeholder="Nouveau nom"),
+                                            dbc.Button("Renommer",
+                                                       id="rename-status-btn",
+                                                       className="btn-outline-accent"),
+                                            dbc.Button("Supprimer",
+                                                       id="delete-status-btn",
+                                                       className="btn-ghost",
+                                                       style={"color": "var(--red)"}),
+                                        ],
+                                    ),
+                                    html.Div(
+                                        "Renommer vers un statut existant fusionne les "
+                                        "deux. Seul un statut inutilisé peut être "
+                                        "supprimé ; les statuts système ne sont pas "
+                                        "modifiables.",
+                                        className="muted mt-1",
+                                        style={"fontSize": "0.8rem"},
+                                    ),
+                                ],
+                            ),
+                        ],
                     ),
                     html.Div(id="status-modal-feedback"),
                 ]

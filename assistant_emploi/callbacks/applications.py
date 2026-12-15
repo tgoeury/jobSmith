@@ -8,9 +8,10 @@ from dash import ALL, Input, Output, State, callback, ctx, dcc, html, no_update
 from dash.exceptions import PreventUpdate
 
 from .. import repository as repo
-from ..config import CONFIG
+from ..config import ANNONCES_DIR, CONFIG
 from ..exporter import export_applications_ods
 from ..models import APPLICATION_KINDS, DEFAULT_KIND
+from ..parsers import import_job_info
 from ..scraper import download_annonce, is_http_url, save_manual_annonce
 from ..ui.home import (
     build_cv_section,
@@ -18,9 +19,14 @@ from ..ui.home import (
     build_stats_section,
     recent_applications,
     render_application_cards,
+    status_filter_options,
 )
 
 DEFAULT_STATUS = CONFIG.get("default_status", "Candidature envoyée")
+
+# Style des boutons « Supprimer » des modales (masqués en création).
+_DELETE_HIDDEN = {"display": "none"}
+_DELETE_SHOWN = {"color": "var(--red)"}
 # Statut initial d'un contact entrant (appel, mail… d'un RH ou chasseur de têtes).
 CONTACT_STATUS = "Contact reçu"
 
@@ -167,6 +173,7 @@ def _render_stats(_refresh):
     Output("app-select-cv", "value"),
     Output("edit-app-id", "data"),
     Output("app-modal-feedback", "children"),
+    Output("app-modal-delete", "style"),
     Input({"type": "btn-new-app", "scope": ALL}, "n_clicks"),
     Input({"type": "edit-app", "index": ALL}, "n_clicks"),
     prevent_initial_call=True,
@@ -194,6 +201,7 @@ def _open_app_modal(_new_clicks, _edit_clicks):
             str(current["id"]) if current else "",
             None,
             "",
+            _DELETE_HIDDEN,
         )
 
     # Édition
@@ -215,6 +223,7 @@ def _open_app_modal(_new_clicks, _edit_clicks):
         str(app["cv_id"]) if app["cv_id"] else "",
         app_id,
         "",
+        _DELETE_SHOWN,
     )
 
 
@@ -248,6 +257,33 @@ def _on_kind_change(kind, edit_id):
 )
 def _cancel_app_modal(_n):
     return False
+
+
+@callback(
+    Output("app-input-title", "value", allow_duplicate=True),
+    Output("app-input-company", "value", allow_duplicate=True),
+    Output("app-modal-feedback", "children", allow_duplicate=True),
+    Input("app-import-btn", "n_clicks"),
+    State("app-input-url", "value"),
+    prevent_initial_call=True,
+    running=[
+        (Output("app-import-btn", "disabled"), True, False),
+        (Output("app-import-btn", "children"), "Import…", "Importer"),
+    ],
+)
+def _import_from_url(_n, url):
+    """Remplit l'intitulé et l'entreprise à partir de l'annonce (parser selon le site)."""
+    if not _clicked():
+        raise PreventUpdate
+    result = import_job_info(url)
+    alert = dbc.Alert(result.message, color="success" if result.ok else "warning",
+                      class_name="py-2 mb-0", duration=4000 if result.ok else None)
+    # Seuls les champs effectivement trouvés remplacent la saisie.
+    return (
+        result.info.title or no_update,
+        result.info.company or no_update,
+        alert,
+    )
 
 
 @callback(
@@ -337,13 +373,91 @@ def _save_app(_n, date_str, title, company, kind, contact, url, annonce_text,
     return False, (refresh or 0) + 1, "", feedback
 
 
+@callback(
+    Output("app-delete-confirm", "displayed"),
+    Output("app-delete-confirm", "message"),
+    Input("app-modal-delete", "n_clicks"),
+    State("edit-app-id", "data"),
+    prevent_initial_call=True,
+)
+def _ask_delete_app(_n, edit_id):
+    if not _clicked() or not edit_id:
+        raise PreventUpdate
+    app = repo.get_application(edit_id)
+    if not app:
+        raise PreventUpdate
+    name = app["title"] + (f" — {app['company']}" if app["company"] else "")
+    return True, (
+        f"Supprimer définitivement « {name} » ?\n\n"
+        "L'historique des statuts, les commentaires et la copie locale de "
+        "l'annonce seront aussi supprimés."
+    )
+
+
+def _remove_annonce_files(app: dict) -> None:
+    """Efface la copie locale de l'annonce d'une candidature supprimée."""
+    names = {f"{app['id']}.html", app.get("annonce_path") or ""} - {""}
+    for name in names:
+        path = (ANNONCES_DIR / name).resolve()
+        # Garde-fou : ne jamais sortir du dossier des annonces.
+        if path.parent == ANNONCES_DIR.resolve() and path.is_file():
+            path.unlink()
+
+
+@callback(
+    Output("app-modal", "is_open", allow_duplicate=True),
+    Output("refresh-apps", "data", allow_duplicate=True),
+    Output("action-feedback", "children", allow_duplicate=True),
+    Input("app-delete-confirm", "submit_n_clicks"),
+    State("edit-app-id", "data"),
+    State("refresh-apps", "data"),
+    prevent_initial_call=True,
+)
+def _delete_app(_n, edit_id, refresh):
+    if not _clicked() or not edit_id:
+        raise PreventUpdate
+    deleted = repo.delete_application(edit_id)
+    if deleted:
+        _remove_annonce_files(deleted)
+    feedback = dbc.Alert("Entrée supprimée.", color="success", class_name="py-2 mb-0",
+                         duration=3000)
+    return False, (refresh or 0) + 1, feedback
+
+
 # ---------------------------------------------------------------------------
 # Modale statut
 # ---------------------------------------------------------------------------
 
-_DELETE_HIDDEN = {"display": "none"}
-_DELETE_SHOWN = {"color": "var(--red)"}
+def _status_options() -> list[dict]:
+    return [{"label": s["label"], "value": s["label"]} for s in repo.list_status_types()]
 
+
+def _manage_status_options() -> list[dict]:
+    """Types de statut modifiables (hors statuts système), avec leur utilisation."""
+    opts = []
+    for s in repo.list_status_types():
+        if s["is_system"]:
+            continue
+        usage = f"{s['usage']} étape(s)" if s["usage"] else "inutilisé"
+        opts.append({"label": f"{s['label']} ({usage})", "value": str(s["id"])})
+    return opts
+
+
+def _status_label(status_id: int) -> str | None:
+    for s in repo.list_status_types():
+        if s["id"] == status_id:
+            return s["label"]
+    return None
+
+
+@callback(
+    Output("filter-status", "options"),
+    Input("refresh-apps", "data"),
+    prevent_initial_call=True,
+)
+def _refresh_status_filter(_refresh):
+    """Garde la liste du filtre « Statut » à jour (types renommés, ajoutés…)."""
+    return status_filter_options()
 
 @callback(
     Output("status-modal", "is_open"),
@@ -358,6 +472,9 @@ _DELETE_SHOWN = {"color": "var(--red)"}
     Output("status-event-id", "data"),
     Output("status-modal-delete", "style"),
     Output("status-modal-feedback", "children"),
+    Output("manage-status-select", "options"),
+    Output("manage-status-select", "value"),
+    Output("manage-status-input", "value"),
     Input({"type": "status-app", "index": ALL}, "n_clicks"),
     Input({"type": "edit-status-event", "index": ALL}, "n_clicks"),
     prevent_initial_call=True,
@@ -378,7 +495,8 @@ def _open_status_modal(_new_clicks, _edit_clicks):
     app = repo.get_application(app_id)
     if not app:
         raise PreventUpdate
-    options = [{"label": s["label"], "value": s["label"]} for s in repo.list_status_types()]
+    options = _status_options()
+    manage = (_manage_status_options(), "", "")
     label = f"{app['title']} — {app['company'] or ''}"
     if event:
         return (
@@ -394,6 +512,7 @@ def _open_status_modal(_new_clicks, _edit_clicks):
             event["id"],
             _DELETE_SHOWN,
             "",
+            *manage,
         )
     return (
         True,
@@ -408,6 +527,7 @@ def _open_status_modal(_new_clicks, _edit_clicks):
         None,
         _DELETE_HIDDEN,
         "",
+        *manage,
     )
 
 
@@ -416,6 +536,7 @@ def _open_status_modal(_new_clicks, _edit_clicks):
     Output("status-select", "value", allow_duplicate=True),
     Output("new-status-input", "value"),
     Output("status-modal-feedback", "children", allow_duplicate=True),
+    Output("manage-status-select", "options", allow_duplicate=True),
     Input("add-status-btn", "n_clicks"),
     State("new-status-input", "value"),
     prevent_initial_call=True,
@@ -425,12 +546,115 @@ def _add_status_type(_n, new_label):
     if not new_label:
         raise PreventUpdate
     repo.add_status_type(new_label)
-    options = [{"label": s["label"], "value": s["label"]} for s in repo.list_status_types()]
     feedback = dbc.Alert(
         f"Statut « {new_label} » ajouté.", color="success", class_name="py-1 mb-0",
         duration=2500,
     )
-    return options, new_label, "", feedback
+    return _status_options(), new_label, "", feedback, _manage_status_options()
+
+
+@callback(
+    Output("manage-status-input", "value", allow_duplicate=True),
+    Input("manage-status-select", "value"),
+    prevent_initial_call=True,
+)
+def _prefill_status_rename(status_id):
+    """Pré-remplit le champ avec le nom actuel, pour corriger une faute de frappe."""
+    if not status_id:
+        return ""
+    return _status_label(int(status_id)) or ""
+
+
+_MANAGE_OUTPUTS = [
+    Output("status-select", "options", allow_duplicate=True),
+    Output("status-select", "value", allow_duplicate=True),
+    Output("manage-status-select", "options", allow_duplicate=True),
+    Output("manage-status-select", "value", allow_duplicate=True),
+    Output("manage-status-input", "value", allow_duplicate=True),
+    Output("status-modal-feedback", "children", allow_duplicate=True),
+    Output("refresh-apps", "data", allow_duplicate=True),
+]
+
+
+def _manage_error(message: str) -> tuple:
+    alert = dbc.Alert(message, color="warning", class_name="py-1 mb-0")
+    return (no_update,) * 5 + (alert, no_update)
+
+
+@callback(
+    *_MANAGE_OUTPUTS,
+    Input("rename-status-btn", "n_clicks"),
+    State("manage-status-select", "value"),
+    State("manage-status-input", "value"),
+    State("status-select", "value"),
+    State("refresh-apps", "data"),
+    prevent_initial_call=True,
+)
+def _rename_status_type(_n, status_id, new_label, selected, refresh):
+    if not _clicked():
+        raise PreventUpdate
+    if not status_id:
+        return _manage_error("Choisissez d'abord le statut à renommer.")
+    old_label = _status_label(int(status_id))
+    new_label = (new_label or "").strip()
+    try:
+        outcome = repo.rename_status_type(int(status_id), new_label)
+    except repo.StatusTypeError as exc:
+        return _manage_error(str(exc))
+    if outcome == "unchanged":
+        raise PreventUpdate
+    message = (
+        f"« {old_label} » fusionné dans « {new_label} »." if outcome == "merged"
+        else f"« {old_label} » renommé en « {new_label} »."
+    )
+    alert = dbc.Alert(message, color="success", class_name="py-1 mb-0", duration=3000)
+    return (
+        _status_options(),
+        new_label if selected == old_label else no_update,
+        _manage_status_options(),
+        "",
+        "",
+        alert,
+        (refresh or 0) + 1,
+    )
+
+
+@callback(
+    *_MANAGE_OUTPUTS,
+    Input("delete-status-btn", "n_clicks"),
+    State("manage-status-select", "value"),
+    State("status-select", "value"),
+    State("status-app-id", "data"),
+    State("refresh-apps", "data"),
+    prevent_initial_call=True,
+)
+def _delete_status_type(_n, status_id, selected, app_id, refresh):
+    if not _clicked():
+        raise PreventUpdate
+    if not status_id:
+        return _manage_error("Choisissez d'abord le statut à supprimer.")
+    label = _status_label(int(status_id))
+    try:
+        repo.delete_status_type(int(status_id))
+    except repo.StatusTypeError as exc:
+        return _manage_error(str(exc))
+    if selected == label:
+        # Le statut choisi pour l'étape n'existe plus : on revient au statut courant.
+        app = repo.get_application(app_id) if app_id else None
+        selected = app["current_status"] if app else DEFAULT_STATUS
+    else:
+        selected = no_update
+    alert = dbc.Alert(f"Statut « {label} » supprimé.", color="success",
+                      class_name="py-1 mb-0", duration=3000)
+    return (
+        _status_options(),
+        selected,
+        _manage_status_options(),
+        "",
+        "",
+        alert,
+        (refresh or 0) + 1,
+    )
 
 
 @callback(

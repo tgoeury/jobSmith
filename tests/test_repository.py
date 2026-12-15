@@ -264,3 +264,102 @@ def test_delete_status_event_keeps_at_least_one():
     assert repo.delete_status_event(first_id) is True
     history = repo.get_application(app_id)["history"]
     assert [e["label"] for e in history] == ["Refus"]
+
+
+# ---------------------------------------------------------------------------
+# Suppression d'une candidature
+# ---------------------------------------------------------------------------
+
+def test_delete_application_removes_history_and_comments():
+    app_id = _make_app()
+    other_id = _make_app(title="Autre poste")
+    repo.add_status_event(app_id, "Entretien")
+    repo.add_comment(app_id, "À relancer")
+    deleted = repo.delete_application(app_id)
+    assert deleted["id"] == app_id
+    assert repo.get_application(app_id) is None
+    assert repo.get_application(other_id) is not None
+    assert [a["id"] for a in repo.list_all_applications()] == [other_id]
+    # Le type de statut reste disponible, mais n'est plus utilisé.
+    usage = {s["label"]: s["usage"] for s in repo.list_status_types()}
+    assert usage["Entretien"] == 0
+
+
+def test_delete_unknown_application_returns_none():
+    assert repo.delete_application(9999) is None
+
+
+# ---------------------------------------------------------------------------
+# Gestion des types de statut
+# ---------------------------------------------------------------------------
+
+def _status_id(label):
+    return next(s["id"] for s in repo.list_status_types() if s["label"] == label)
+
+
+def test_list_status_types_reports_usage():
+    app_id = _make_app()
+    repo.add_status_event(app_id, "Entretien")
+    repo.add_status_type("Inutilisé")
+    usage = {s["label"]: s["usage"] for s in repo.list_status_types()}
+    assert usage["Candidature envoyée"] == 1
+    assert usage["Entretien"] == 1
+    assert usage["Inutilisé"] == 0
+
+
+def test_rename_status_type_updates_history():
+    app_id = _make_app()
+    repo.add_status_event(app_id, "Entretein")
+    assert repo.rename_status_type(_status_id("Entretein"), " Entretien ") == "renamed"
+    app = repo.get_application(app_id)
+    assert app["current_status"] == "Entretien"
+    labels = {s["label"] for s in repo.list_status_types()}
+    assert "Entretein" not in labels and "Entretien" in labels
+
+
+def test_rename_status_type_to_existing_label_merges():
+    a1, a2 = _make_app(), _make_app(title="Autre")
+    repo.add_status_event(a1, "Entretein")
+    repo.add_status_event(a2, "Entretien")
+    assert repo.rename_status_type(_status_id("Entretein"), "Entretien") == "merged"
+    assert repo.get_application(a1)["current_status"] == "Entretien"
+    usage = {s["label"]: s["usage"] for s in repo.list_status_types()}
+    assert "Entretein" not in usage
+    assert usage["Entretien"] == 2
+
+
+def test_rename_status_type_same_label_is_noop():
+    repo.add_status_type("Entretien")
+    assert repo.rename_status_type(_status_id("Entretien"), "Entretien") == "unchanged"
+
+
+def test_system_status_cannot_be_renamed_or_deleted():
+    import pytest
+
+    sid = _status_id("Refus")
+    with pytest.raises(repo.StatusTypeError):
+        repo.rename_status_type(sid, "Refusé")
+    with pytest.raises(repo.StatusTypeError):
+        repo.delete_status_type(sid)
+    assert "Refus" in {s["label"] for s in repo.list_status_types()}
+
+
+def test_rename_status_type_rejects_empty_label():
+    import pytest
+
+    repo.add_status_type("Entretien")
+    with pytest.raises(repo.StatusTypeError):
+        repo.rename_status_type(_status_id("Entretien"), "   ")
+
+
+def test_delete_status_type_only_when_unused():
+    import pytest
+
+    app_id = _make_app()
+    repo.add_status_event(app_id, "Entretien")
+    repo.add_status_type("Inutilisé")
+    with pytest.raises(repo.StatusTypeError):
+        repo.delete_status_type(_status_id("Entretien"))
+    repo.delete_status_type(_status_id("Inutilisé"))
+    labels = {s["label"] for s in repo.list_status_types()}
+    assert "Inutilisé" not in labels and "Entretien" in labels
