@@ -37,6 +37,8 @@ Les données restent **entièrement locales** (base SQLite dans `data/`).
 
 ## Démarrage rapide
 
+Python 3.11 ou plus (version de l'image Docker ; requise par `homeos_announce.py`).
+
 ```bash
 pip install -r requirements.txt
 playwright install chromium   # optionnel : annonces rendues en JavaScript
