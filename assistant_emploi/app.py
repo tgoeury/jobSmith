@@ -1,13 +1,15 @@
 """Application Dash : layout global, onglets, routes Flask, enregistrement des callbacks."""
 from __future__ import annotations
 
+import os
+
 import dash
 import dash_bootstrap_components as dbc
 from dash import dcc, html
 from flask import abort, send_from_directory
 
-from .config import ANNONCES_DIR, BASE_DIR, CONFIG, CV_DIR
-from .database import init_db
+from .config import ANNONCES_DIR, APP_VERSION, BASE_DIR, CONFIG, CV_DIR
+from .database import engine, init_db
 from . import repository as repo
 from .ui.home import candidatures_layout, dashboard_layout, stats_layout
 from .ui.letters import letters_layout
@@ -140,6 +142,42 @@ def serve_cv(cv_id: int):
         as_attachment=True,
         download_name=cv["original_filename"],
     )
+
+
+# ---------------------------------------------------------------------------
+# Registre homeOS : /health + annonce au portail (protocole : portal/README.md)
+# ---------------------------------------------------------------------------
+
+@server.route("/health")
+def health():
+    """200 tant que le processus sert ; `degraded` si la base SQLite est illisible."""
+    try:
+        with engine.connect() as conn:
+            conn.exec_driver_sql("SELECT 1")
+    except Exception as exc:  # noqa: BLE001 — l'état est rapporté, jamais levé
+        return {"status": "degraded", "detail": f"base indisponible : {exc}",
+                "version": APP_VERSION}
+    return {"status": "ok", "version": APP_VERSION}
+
+
+def _announce() -> None:
+    """Annonce JobSmith au portail. Ne lève jamais (cf. homeos_announce).
+
+    Les réglages viennent de l'environnement (HOMEOS_MQTT_HOST, HOMEOS_PUBLIC_HOST,
+    HOMEOS_HOST_LABEL…). JOBSMITH_PUBLIC_PORT donne le port publié sur l'hôte quand
+    Docker le remappe (8090 → 8050 sur le RPi) : c'est lui que le portail doit viser.
+    """
+    from .homeos_announce import announce
+
+    announce(
+        "jobsmith", CONFIG.get("app_title", "JobSmith"),
+        port=int(os.environ.get("JOBSMITH_PUBLIC_PORT") or CONFIG.get("port", 8050)),
+        description="Suivi de recherche d'emploi : candidatures, CV, lettres",
+        category="perso", icon="tasks", order=10, version=APP_VERSION,
+    )
+
+
+_announce()
 
 
 # Enregistrement des callbacks (import après création de `app`).

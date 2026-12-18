@@ -103,6 +103,34 @@ pour `amd64` et `arm64` (Raspberry Pi, OS 64 bits). L'image `arm64` n'embarque p
 Chromium : les annonces y sont copiées par simple téléchargement HTTP, sans le repli
 navigateur headless.
 
+## Portail homeOS
+
+JobSmith s'annonce au portail homeOS par le registre MQTT (protocole :
+`homeOS/prod/portal/README.md`) avec `assistant_emploi/homeos_announce.py`, une copie
+conforme de `portal/sdk/homeos_announce.py` à ne pas modifier ici. La route `/health`
+répond `{"status": "ok"}`, ou `degraded` si la base SQLite est illisible.
+
+| Variable | Rôle |
+|---|---|
+| `HOMEOS_MQTT_HOST` / `_PORT` | Broker de l'écosystème (défaut `localhost:1883`) |
+| `HOMEOS_PUBLIC_HOST` | IP de la machine, pour que le portail sonde `/health` |
+| `HOMEOS_HOST_LABEL` | Machine logique affichée (`rpi`) |
+| `JOBSMITH_PUBLIC_PORT` | Port publié sur l'hôte quand Docker le remappe (8090 sur le RPi) |
+| `HOMEOS_ANNOUNCE=0` | Désactive l'annonce (tests, développement) |
+
+Sur le RPi (`~/homeos-deploy/services/docker-compose.yml`) :
+
+```yaml
+    environment:
+      - HOMEOS_MQTT_HOST=192.168.1.19
+      - HOMEOS_PUBLIC_HOST=192.168.1.19
+      - HOMEOS_HOST_LABEL=rpi
+      - JOBSMITH_PUBLIC_PORT=8090
+```
+
+Garder gunicorn à 1 worker et sans `--preload`, sinon le service s'annoncerait une
+fois par worker, ou pas du tout.
+
 ## Tests
 
 ```bash

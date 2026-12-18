@@ -33,7 +33,7 @@ RUN if [ "$TARGETARCH" = "arm64" ]; then \
 # Code de l'application.
 COPY assistant_emploi ./assistant_emploi
 COPY assets ./assets
-COPY config.json ./config.json
+COPY config.json VERSION ./
 
 # Les données persistent dans /data (à monter en volume).
 RUN mkdir -p /data

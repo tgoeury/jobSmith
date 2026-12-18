@@ -13,6 +13,8 @@ import tempfile
 # Dossier de données temporaire, valable pour toute la session de test.
 _TMP_DATA_DIR = tempfile.mkdtemp(prefix="assistant_emploi_test_")
 os.environ["ASSISTANT_EMPLOI_DATA_DIR"] = _TMP_DATA_DIR
+# Pas d'annonce au portail homeOS pendant les tests (cf. homeos_announce).
+os.environ["HOMEOS_ANNOUNCE"] = "0"
 
 import pytest  # noqa: E402
 

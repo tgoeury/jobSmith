@@ -6,3 +6,5 @@ odfpy>=1.4
 requests>=2.30
 # Rendu des annonces en JavaScript (optionnel : nécessite `playwright install chromium`).
 playwright>=1.40
+# Annonce au portail homeOS (assistant_emploi/homeos_announce.py).
+paho-mqtt>=2.0

@@ -14,6 +14,13 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 CONFIG_PATH = BASE_DIR / "config.json"
 
+# Version affichée par /health et sur la carte du portail homeOS (fichier VERSION,
+# copié dans l'image Docker).
+_VERSION_PATH = BASE_DIR / "VERSION"
+APP_VERSION = (
+    _VERSION_PATH.read_text(encoding="utf-8").strip() if _VERSION_PATH.exists() else "dev"
+)
+
 # Dossier de données : surchargé par la variable d'environnement
 # ASSISTANT_EMPLOI_DATA_DIR (utile pour Docker et les tests).
 _env_data_dir = os.environ.get("ASSISTANT_EMPLOI_DATA_DIR")
